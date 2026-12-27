@@ -10,13 +10,11 @@ const HINT = {
   diagonal: 'Straight across the room, same height at both ends.',
   corner: 'Straight across, same height at both ends.',
   opening: 'Inside edge to inside edge. Leave out the trim.',
-  offset: 'From the corner to the inside edge of the opening, not the trim.',
   thickness: 'Plaster to plaster through the doorway. Leave out the trim.',
   ext_thickness: 'Inside plaster to outside face, through the opening.',
   through: 'Shoot through the open doorway to the far wall of the next room.',
   front: 'Side wall to side wall, just clear of the bump.',
   overall: 'Outside of the house, end to end.',
-  depth: 'Pull a string straight between the two ends of the curve. Measure from the string to the wall.',
 };
 const FRACTIONS = [2, 4, 6, 8, 10, 12, 14];
 const emptyEntry = box => ({ ft: '', inch: '', six: 0, box, rating: null, tries: [] });
@@ -161,7 +159,7 @@ const screens = {
       ? `<div class="pad3 fr">${FRACTIONS.map(f => btn('frac', c.fmt(f / 16).replace('"', ''), (e.six & 14) === f ? 'on' : '', `data-f="${f}"`)).join('')}${btn('sixteenth', '+1/16', e.six & 1 ? 'on' : '', `aria-pressed="${!!(e.six & 1)}"`)}</div>`
       : `<div class="pad3">${['1', '2', '3', '4', '5', '6', '7', '8', '9', e.box === 'inch' ? '.' : 'in', '0', 'del'].map(k => (k === 'in' ? btn('box', 'to in', '', 'data-box="inch"') : key(k))).join('')}</div>`;
     return head(roomName(room), '', `${at} of ${all.length}`) + `<main>${note()}
-      <h2>${esc(s.label)}</h2><p class="small">${bowHint(s) || HINT[s.kind] || ''}</p>
+      <h2>${esc(s.label)}</h2><p class="small">${hint(s)}</p>
       ${alert || plan(s.rooms, s, told ? 'low' : '')}
       <div class="expect"><span>${s.kind === 'bow' ? 'A straight wall reads' : 'Old drawing says'}</span><b>${exp != null ? c.fmt(exp) : '<span class="small">no number</span>'}</b></div>
       ${r && !again ? `<div class="expect"><span>You saved</span><b>${r.value_in == null ? 'Skipped' : c.fmt(r.value_in)}</b></div>` : ''}
@@ -201,10 +199,17 @@ const screens = {
   },
 };
 
+// What to do, and which end to start from when you face the wall.
+function hint(s) {
+  const face = 'as you face the wall';
+  if (s.kind === 'offset') return `From the corner on your <b>${c.hand(state, s.seg, s.from)}</b>, ${face}, to the inside edge of the opening, not the trim.`;
+  if (s.kind === 'depth') return `Pull a string straight between the two ends of the curve. Measure from the string to the wall, ${s.at === 0.5 ? 'at the middle' : `a quarter of the way from the <b>${s.at < 0.5 ? 'right' : 'left'}</b> end, ${face}`}.`;
+  return bowHint(s) || HINT[s.kind] || '';
+}
 function bowHint(s) {
   if (s.kind !== 'bow') return '';
   const len = state.shots[Object.keys(state.shots).find(m => state.shots[m].key === 'wall:' + s.seg)].expected_in;
-  const where = s.at === 0.5 ? 'at the middle' : len ? `about ${c.fmt(Math.round(len * s.at))} from the left end` : `about ${Math.round(s.at * 100)}% of the way from the left end`;
+  const where = s.at === 0.5 ? 'at the middle' : len ? `about ${c.fmt(Math.round(len * s.at))} from the right end, as you face the wall` : `about ${Math.round(s.at * 100)}% of the way from the right end, as you face the wall`;
   return `Pull a string corner to corner, held 2" off the wall at both ends. Measure wall to string ${where}.`;
 }
 function note() {

@@ -68,11 +68,29 @@ export function holds(state, c, results) {
     return c.if === 'miss' && v !== null && e != null && Math.abs(v - e) > setting(state, 'miss_in');
   });
 }
+// Where a shot comes up while walking a room: wall by wall, then along the wall. A door between
+// two rooms sits on a different wall in each, so this can't be one number stored with the shot.
+const RANK = { wall: 0, depth: 1, bow: 2, front: 3, opening: 1, thickness: 2, ext_thickness: 2, through: 3 };
+function spot(state, room, s) {
+  const side = s.opening && state.openings[s.opening].sides.find(x => x.room === room);
+  const sid = side ? side.seg : s.seg, segs = room && state.rooms[room] ? state.rooms[room].segs : [], wall = segs.indexOf(sid);
+  if (wall < 0) return [segs.length, 0, 0];  // diagonals and anything added by hand come after the walls
+  if (!side) return [wall, -1, (RANK[s.kind] ?? 4) + (s.at || 0) / 2];
+  const first = state.segments[sid].from, p = state.points[first].xy;
+  const along = Math.min(...[side.a, side.b].map(k => Math.hypot(state.points[k].xy[0] - p[0], state.points[k].xy[1] - p[1])));
+  const rank = s.kind === 'offset' ? (s.key.endsWith(':far') ? 5 : s.from === first ? 0 : 4) : RANK[s.kind] ?? 3;
+  return [wall, Math.round(along * 1000) / 1000, rank];
+}
+// Which hand an end of a wall is on when you stand in the room and face it. Rooms are always stored
+// with the room on the left of each wall, so a wall starts on your right and ends on your left.
+export const hand = (state, seg, point) => (state.segments[seg].from === point ? 'right' : 'left');
 // Every live shot in a room, in walking order. room = null means the outside lengths.
 export function liveShots(state, room) {
   const inRoom = s => (room ? s.rooms.includes(room) : !s.rooms.length);
   const ids = Object.keys(state.shots).filter(m => !state.shots[m].retired && inRoom(state.shots[m]));
-  ids.sort((a, b) => state.shots[a].order - state.shots[b].order || (a < b ? -1 : 1));
+  const at = Object.fromEntries(ids.map(m => [m, spot(state, room, state.shots[m])]));
+  ids.sort((a, b) => at[a][0] - at[b][0] || at[a][1] - at[b][1] || at[a][2] - at[b][2]
+    || state.shots[a].order - state.shots[b].order || (a < b ? -1 : 1));
   const temps = Object.keys(state.temp_shots).filter(t => state.temp_shots[t].room === room && !state.placements[t]);
   return ids.concat(temps);
 }
