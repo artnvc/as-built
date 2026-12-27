@@ -2,7 +2,7 @@
 // Mirrors desk/floorfile.py and desk/merge.py. desk/tests/phone_check.html compares the two.
 
 export const FORMAT = 1;
-export const DEFAULTS = { match_in: 0.25, miss_in: 2, disagree_in: 1, long_wall_in: 168 };
+export const DEFAULTS = { match_in: 0.25, miss_in: 2, disagree_in: 1 };
 const PLAN = ['name', 'next', 'rooms', 'points', 'segments', 'openings', 'shots', 'placements'];
 const EVENTS = ['readings', 'results', 'temp_shots', 'flags'];
 const copy = v => JSON.parse(JSON.stringify(v));
@@ -13,13 +13,13 @@ export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), 
 // Times always move forward, even if two taps land in the same millisecond or the clock is changed.
 export function stamp(state) {
   let last = '';
-  for (const k of ['results', 'flags']) for (const e of Object.values(state[k])) if (e.at > last) last = e.at;
+  for (const e of Object.values(state.results)) if (e.at > last) last = e.at;
   for (const s of state.settings) if (s.at > last) last = s.at;
   const now = Date.now(), min = last ? Date.parse(last) + 1 : 0;
   return new Date(Math.max(now, min)).toISOString();
 }
 
-// ---- settings and flags ----
+// ---- settings ----
 export function setting(state, key) {
   const e = state.settings.filter(s => s.key === key).sort(later);
   return e.length ? e[e.length - 1].value : DEFAULTS[key];
@@ -27,20 +27,14 @@ export function setting(state, key) {
 export function setSetting(state, key, value) {
   state.settings.push({ id: uid(), key, value, at: stamp(state) });
 }
-export function flagged(state, seg) {
-  const e = Object.values(state.flags).filter(f => f.seg === seg).sort(later);
-  return e.length > 0 && e[e.length - 1].on;
-}
-export function setFlag(state, seg, on) {
-  const id = uid();
-  state.flags[id] = { id, seg, on, at: stamp(state) };
-}
 
 // ---- results ----
 const target = (state, e) => state.placements[e.id] || state.placements[e.shot] || e.shot;
+// Older floor files can hold bow checks. They stay in the file, but nothing asks for them or uses them.
+const isBow = (state, id) => state.shots[id]?.kind === 'bow';
 export function currentResults(state) {
   const out = {};
-  for (const r of Object.values(state.results).sort(later)) out[target(state, r)] = r;
+  for (const r of Object.values(state.results).sort(later)) if (!isBow(state, target(state, r))) out[target(state, r)] = r;
   return out;
 }
 export function getShot(state, id) {
@@ -53,7 +47,6 @@ export function getShot(state, id) {
 const sum = a => a.reduce((x, y) => x + y, 0);
 export function holds(state, c, results) {
   const value = m => (m in results ? results[m].value_in : null);
-  if (c.if === 'flagged') return flagged(state, c.seg);
   if (c.if === 'disagree' || c.if === 'leaning') {
     const a = c.a.map(value), b = c.b.map(value), d = (c.shots || []).map(value);
     if ([...a, ...b, ...d].includes(null)) return false;
@@ -70,7 +63,7 @@ export function holds(state, c, results) {
 }
 // Where a shot comes up while walking a room: wall by wall, then along the wall. A door between
 // two rooms sits on a different wall in each, so this can't be one number stored with the shot.
-const RANK = { wall: 0, depth: 1, bow: 2, front: 3, opening: 1, thickness: 2, ext_thickness: 2, through: 3 };
+const RANK = { wall: 0, depth: 1, front: 3, opening: 1, thickness: 2, ext_thickness: 2, through: 3 };
 function spot(state, room, s) {
   const side = s.opening && state.openings[s.opening].sides.find(x => x.room === room);
   const sid = side ? side.seg : s.seg, segs = room && state.rooms[room] ? state.rooms[room].segs : [], wall = segs.indexOf(sid);
@@ -81,13 +74,10 @@ function spot(state, room, s) {
   const rank = s.kind === 'offset' ? (s.key.endsWith(':far') ? 5 : s.from === first ? 0 : 4) : RANK[s.kind] ?? 3;
   return [wall, Math.round(along * 1000) / 1000, rank];
 }
-// Which hand an end of a wall is on when you stand in the room and face it. Rooms are always stored
-// with the room on the left of each wall, so a wall starts on your right and ends on your left.
-export const hand = (state, seg, point) => (state.segments[seg].from === point ? 'right' : 'left');
-// Every live shot in a room, in walking order. room = null means the outside lengths.
+// Every live shot in a room, in the same order the laptop lists them. walk.js puts them in walking order. room = null means the outside lengths.
 export function liveShots(state, room) {
   const inRoom = s => (room ? s.rooms.includes(room) : !s.rooms.length);
-  const ids = Object.keys(state.shots).filter(m => !state.shots[m].retired && inRoom(state.shots[m]));
+  const ids = Object.keys(state.shots).filter(m => !state.shots[m].retired && !isBow(state, m) && inRoom(state.shots[m]));
   const at = Object.fromEntries(ids.map(m => [m, spot(state, room, state.shots[m])]));
   ids.sort((a, b) => at[a][0] - at[b][0] || at[a][1] - at[b][1] || at[a][2] - at[b][2]
     || state.shots[a].order - state.shots[b].order || (a < b ? -1 : 1));
@@ -103,8 +93,7 @@ export function shotsToAsk(state, room, results = currentResults(state)) {
 }
 export function shotCount(state, room, results = currentResults(state)) {
   const ask = shotsToAsk(state, room, results);
-  const maybe = liveShots(state, room).filter(m => !(m in results) && !ask.includes(m)
-    && getShot(state, m).when.some(c => c.if !== 'flagged'));
+  const maybe = liveShots(state, room).filter(m => !(m in results) && !ask.includes(m));
   return [ask.length, maybe.length];
 }
 // Shots to show in a room's list: done ones and ones being asked for.
