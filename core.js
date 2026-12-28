@@ -3,7 +3,7 @@
 
 export const FORMAT = 1;
 export const DEFAULTS = { match_in: 0.25, miss_in: 2, disagree_in: 1 };
-const PLAN = ['name', 'next', 'rooms', 'points', 'segments', 'openings', 'shots', 'placements'];
+export const PLAN = ['name', 'next', 'rooms', 'points', 'segments', 'openings', 'shots', 'placements'];
 const EVENTS = ['readings', 'results', 'temp_shots', 'flags'];
 const copy = v => JSON.parse(JSON.stringify(v));
 const later = (a, b) => (a.at !== b.at ? (a.at < b.at ? -1 : 1) : a.id < b.id ? -1 : 1);
@@ -35,6 +35,22 @@ const isBow = (state, id) => state.shots[id]?.kind === 'bow';
 export function currentResults(state) {
   const out = {};
   for (const r of Object.values(state.results).sort(later)) if (!isBow(state, target(state, r))) out[target(state, r)] = r;
+  return out;
+}
+// Two people can measure the same thing without knowing: a door between their rooms, or a room with no signal.
+// Each result lists the ones its maker could see (`over`). Results nobody has seen past are the shot's heads.
+export function heads(state) {
+  const all = Object.values(state.results), seen = new Set(all.flatMap(r => r.over || [])), out = {};
+  for (const r of all.sort(later)) if (!seen.has(r.id) && r.by) (out[target(state, r)] ||= []).push(r);
+  return out;
+}
+// Shots where two people got different numbers. The newest is used until someone measures it again.
+export function clashes(state) {
+  const out = {}, now = currentResults(state);
+  for (const [m, all] of Object.entries(heads(state))) {
+    const v = all.filter(r => r.value_in != null), n = v.map(r => r.value_in);
+    if (now[m]?.by && new Set(v.map(r => r.by)).size > 1 && Math.max(...n) - Math.min(...n) > setting(state, 'match_in') + 1e-9) out[m] = v;
+  }
   return out;
 }
 export function getShot(state, id) {
@@ -131,16 +147,18 @@ export function decide(tries, expected, match, miss) {
   if (!off(last.value)) return { accept: { value: last.value, rating: last.rating, status: 'ok' } };
   return { ask: tries.length === 1 ? 'again' : 'pick' };
 }
-export function addReading(state, shot, value, rating) {
+export function addReading(state, shot, value, rating, by) {
   const id = uid();
-  state.readings[id] = { id, shot, value_in: value, rating, at: stamp(state) };
+  state.readings[id] = { id, shot, value_in: value, rating, at: stamp(state), ...who(by) };
   return { id, value, rating };
 }
-export function addResult(state, shot, { value, rating, status }, tries) {
+const who = by => (by ? { by: by.id, by_name: by.name } : {});
+export function addResult(state, shot, { value, rating, status }, tries, by) {
+  const over = by ? { ...who(by), over: heads(state)[shot]?.map(r => r.id) || [] } : {};
   const id = uid(), v = tries.map(t => t.value);
   state.results[id] = {
     id, shot, value_in: value, rating, status, at: stamp(state), readings: tries.map(t => t.id),
-    match_in: setting(state, 'match_in'), gap_in: v.length > 1 ? Math.abs(v[v.length - 1] - v[v.length - 2]) : null,
+    match_in: setting(state, 'match_in'), gap_in: v.length > 1 ? Math.abs(v[v.length - 1] - v[v.length - 2]) : null, ...over,
   };
   return id;
 }

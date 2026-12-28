@@ -1,8 +1,8 @@
 // Keeps the whole app on the phone so it opens with no signal.
 // VERSION is filled in by desk/build_phone.py whenever a file changes.
-const VERSION = 'e69e633b38';
+const VERSION = '49631ca16c';
 const NAME = 'asbuilt-app-' + VERSION;
-const FILES = ['./', 'style.css', 'core.js', 'walk.js', 'draw.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'sample.json', 'inter.woff2'];
+const FILES = ['./', 'style.css', 'core.js', 'walk.js', 'draw.js', 'team.js', 'online.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'sample.json', 'inter.woff2'];
 
 self.addEventListener('install', e => {
   // all or nothing: if one file fails, the old version stays in charge

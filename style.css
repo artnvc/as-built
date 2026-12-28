@@ -99,6 +99,19 @@ main:not(.fit)>.saved{margin-bottom:12px}
 .big5{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}.big5 button{height:88px;border-radius:16px;border-color:var(--main);color:var(--main);font-size:32px;padding:0}.big5 [aria-pressed=true]{background:var(--main);color:var(--on-main)}
 .ends{display:flex;justify-content:space-between;font-size:var(--note);color:var(--mute);margin:6px 2px 14px}
 .list .room{margin-top:10px}.list .room span:first-child{font-size:var(--label)}
+/* ---- people and locks ---- */
+.ban.k{background:var(--line);color:var(--ink)}.gl.wrap{white-space:normal;overflow-wrap:anywhere}
+.field{margin:14px 0 0}.field input{font-size:var(--title);min-height:60px;border-radius:12px;padding:8px 14px}.gap{margin:10px 0 0}
+.fit>.grow{flex:1 1 0}.who+.low{margin-bottom:8px}
+.who{list-style:none;margin:12px 0 0;padding:0;overflow:auto}.who li{display:flex;gap:6px;align-items:center;background:var(--panel);border-radius:12px;margin-bottom:8px;padding:0 6px 0 0}
+.who li>button:first-child,.who .line{flex:1;display:flex;align-items:center;border:0;background:none;justify-content:flex-start;gap:12px;min-height:60px;padding:8px 12px;font-size:var(--label);line-height:1.2;font-weight:600;text-align:left}.who small{display:block;font-size:var(--note);font-weight:400;color:var(--mute)}
+.face{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--line);color:var(--ink);font-size:var(--body);font-weight:600;flex:none}.who [aria-pressed=true] .face{background:var(--main);color:var(--on-main)}
+.code{font-size:var(--label);letter-spacing:.02em;overflow-wrap:anywhere}
+.list button:disabled{color:inherit;cursor:default}.list button:disabled:active{transform:none}
+/* ---- sync and asking ---- */
+.chip{max-width:46vw;overflow:hidden;text-overflow:ellipsis;display:block}.low+.big{margin-top:8px}.modal .two{grid-template-columns:2fr 3fr}.asks{margin-top:0!important}.asks .two{margin-top:10px}
+.pair{display:flex;gap:6px;align-items:center}.pair>.room{flex:1;margin-top:0;margin-bottom:0}.pair{margin:10px 0 6px}.list .pair button:not(.room){width:auto;display:inline-flex;margin:0;flex:none;min-width:72px;justify-content:center}.list .pair button:not(.room):not(.plain){border-color:var(--main);color:var(--main)}
+.who li .plain{min-width:60px}
 /* smaller iPhones, and Safari with its bars showing */
 @media (max-height:740px){.k3,.k4{height:204px}.ban{min-height:66px;padding:7px 12px}.big5 button{height:66px}.how2{margin:12px 0 8px}.ends{margin-bottom:10px}.big{min-height:52px}.big.wide{min-height:48px;margin-top:8px}.fit .card{margin:6px 0 8px;padding:9px 12px}}
 @media (max-height:640px){.k3,.k4{height:178px;gap:5px}.read{height:56px;margin-bottom:4px}.ban svg{width:42px;height:33px}.ban{min-height:58px}.nt{padding:8px 12px}.big5 button{height:54px}.top{height:38px}.val{min-height:112px}}

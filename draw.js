@@ -199,21 +199,21 @@ export function spot(state, room) {
   spots.set(key, best);
   return best;
 }
-// rooms: {id: {state: done | next | fix | todo, note, n}}; way: door IDs from `from` to the next room
+// rooms: {id: {state: done | next | fix | todo | lock, note, short, n}}; lock = someone else is in there. way: door IDs from `from` to the next room
 export function floorMap(state, rooms, W, H, from, way) {
-  const ids = Object.keys(rooms), X = fit(corners(state, ids), [0, 1], W, H, [5, 6, 5, 6]), col = { done: 'good', next: 'main', fix: 'warn', todo: 'door' };
+  const ids = Object.keys(rooms), X = fit(corners(state, ids), [0, 1], W, H, [5, 6, 5, 6]), col = { done: 'good', next: 'main', fix: 'warn', todo: 'door', lock: 'mute' };
   let s = '', names = '';
   for (const r of ids.sort((a, b) => (rooms[a].state === 'next') - (rooms[b].state === 'next'))) {
     const q = rooms[r];
-    s += `<path class="tap" data-act="room" data-id="${esc(r)}" role="button" aria-label="${esc(`${state.rooms[r].name}, ${q.note}`)}" d="${outline(state, r, X)}" fill="${V(q.state === 'done' ? 'good-soft' : 'panel')}" stroke="${V(col[q.state])}" stroke-width="${q.state === 'next' ? 6 : 3}" stroke-linejoin="round"/>`;
+    s += `<path class="tap" data-act="room" data-id="${esc(r)}" role="button" aria-label="${esc(`${state.rooms[r].name}, ${q.note}`)}" d="${outline(state, r, X)}" fill="${V({ done: 'good-soft', lock: 'line' }[q.state] || 'panel')}" stroke="${V(col[q.state])}" stroke-width="${q.state === 'next' ? 6 : 3}" stroke-linejoin="round"/>`;
   }
   const mid = d => [0, 1].map(i => d.sides.flatMap(x => [w.at(state, x.a)[i], w.at(state, x.b)[i]]).reduce((a, b) => a + b, 0) / d.sides.length / 2);
   for (const o of Object.values(state.openings)) if (o.type === 'door' && !o.missing) for (const d of o.sides) if (ids.includes(d.room)) s += `<path class="thru" d="M${X(w.at(state, d.a)).join(' ')}L${X(w.at(state, d.b)).join(' ')}" stroke="${V('bg')}" stroke-width="9"/>`;
   for (const r of ids) {
     const q = rooms[r], p = X(spot(state, r)), c = q.state === 'todo' ? 'mute' : col[q.state], e = state.rooms[r].segs.map(x => X(w.segEnds(state, x)[0]));
     const w0 = Math.max(...e.map(a => a[0])) - Math.min(...e.map(a => a[0])), h0 = Math.max(...e.map(a => a[1])) - Math.min(...e.map(a => a[1])), name = state.rooms[r].name;
-    const z = [17, 15].find(k => wide(name, k) < w0 - 10), note = z && wide(q.note, 15) < w0 - 6 && h0 > 74, dot = `<circle cx="${p[0]}" cy="${p[1] - (note ? 27 : z && h0 > 44 ? 13 : 0)}" r="12" fill="${V(c)}"/>${text([p[0], p[1] - (note ? 27 : z && h0 > 44 ? 13 : 0)], q.state === 'done' ? '\u2713' : q.n, 'bg', 15)}`;
-    names += dot + (z && h0 > 44 ? text([p[0], p[1] + (note ? -4 : 12)], name, 'ink', z) : '') + (note ? text([p[0], p[1] + 16], q.note, c, 15) : '');
+    const z = [17, 15].find(k => wide(name, k) < w0 - 10), note = z && h0 > 74 && [q.note, q.short].find(t => t && wide(t, 15) < w0 - 6), at = [p[0], p[1] - (note ? 27 : z && h0 > 44 ? 13 : 0)], dot = q.state === 'lock' ? `<circle cx="${at[0]}" cy="${at[1]}" r="13" fill="${V('ink')}"/><path d="M${at[0] - 5.5} ${at[1] - 1}h11v7.5h-11zM${at[0] - 3.2} ${at[1] - 1}v-2.6a3.2 3.2 0 0 1 6.4 0v2.6" fill="none" stroke="${V('bg')}" stroke-width="2" stroke-linejoin="round"/>` : `<circle cx="${p[0]}" cy="${p[1] - (note ? 27 : z && h0 > 44 ? 13 : 0)}" r="12" fill="${V(c)}"/>${text([p[0], p[1] - (note ? 27 : z && h0 > 44 ? 13 : 0)], q.state === 'done' ? '\u2713' : q.n, 'bg', 15)}`;
+    names += dot + (z && h0 > 44 ? text([p[0], p[1] + (note ? -4 : 12)], name, 'ink', z) : '') + (note ? text([p[0], p[1] + 16], note, q.state === 'lock' ? 'ink' : c, 15) : '');
   }
   let leg = '';
   if (from && way?.length) {
@@ -229,7 +229,7 @@ export function floorMap(state, rooms, W, H, from, way) {
 const ICON = {
   wall: 'M5 6v32M51 6v32M12 22h32M18 15l-7 7 7 7M38 15l7 7-7 7', diag: 'M8 5h40v34H8zM14 34L42 10M15 25v9h9M33 10h9v9', door: 'M3 12h13v14H3zM40 12h13v14H40zM18 36h20M23 31l-5 5 5 5M33 31l5 5-5 5',
   thick: 'M6 14h12v18H6zM38 14h12v18H38zM28 10v26M23 15l5-5 5 5M23 31l5 5 5-5', toDoor: 'M5 6v32M12 22h20M17 16l-6 6 6 6M27 16l6 6-6 6M39 14h12v16H39', fromDoor: 'M51 6v32M44 22H24M39 16l6 6-6 6M29 16l-6 6 6 6M17 14H5v16h12',
-  curve: 'M5 12q23 -16 46 0M5 34h46M28 9v20M23 24l5 5 5-5', walk: 'M28 38V8M16 20L28 7l12 13', ok: 'M12 23l11 11L45 11', warn: 'M28 8v18M28 35v1',
+  curve: 'M5 12q23 -16 46 0M5 34h46M28 9v20M23 24l5 5 5-5', walk: 'M28 38V8M16 20L28 7l12 13', ok: 'M12 23l11 11L45 11', lock: 'M14 20h28v18H14zM20 20v-5a8 8 0 0 1 16 0v5', people: 'M12 38v-3a10 10 0 0 1 20 0v3M22 19a6 6 0 1 0 0-12 6 6 0 0 0 0 12M36 25a9 9 0 0 1 9 9v4M34 8a6 6 0 0 1 0 11', warn: 'M28 8v18M28 35v1',
 };
 export const icon = n => `<svg width="56" height="44" viewBox="0 0 56 44" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 export const iconFor = (state, room, id) => {
