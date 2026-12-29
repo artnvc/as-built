@@ -251,7 +251,7 @@ const screens = {
     const here = state.at in state.rooms ? state.at : null, started = to !== undefined && begun(to, results);
     const way = here && to && to !== here ? w.path(state, here, to) : null, mid = way ? stops(here, way).slice(0, -1) : [];
     const ban = taken ? banner('lock', 'Others have the rest', 'Every room left has someone in it.', 'k') : to === undefined ? banner('ok', 'All measured', 'Send it to the laptop.', 'g')
-      : banner('walk', started ? roomName(to) : `${roomName(to)} is next`, started ? `${plural(c.shotsToAsk(state, to, results).length, 'shot')} left here.` : !to ? 'Before you go in.' : mid.length ? `Through ${mid.map(roomName).join(', then ')}.` : way ? `Through the door from ${roomName(here)}.` : 'Start here.');
+      : banner('walk', started ? roomName(to) : `${roomName(to)} is next`, started ? `${plural(c.shotsToAsk(state, to, results).length, 'shot')} left here.` : !to ? 'Before you go in.' : mid.length ? `Through ${mid.map(x => roomName(x)).join(', then ')}.` : way ? `Through the door from ${roomName(here)}.` : 'Start here.');
     const fix = all.find(r => !blocked(r) && recheck(r, results).length), n = fix !== undefined && recheck(fix, results).length;
     return page(state.name, 'home', left ? `${left} left` : 'Done', bar, note() + askCard() + ban + area('floor') + teamCard()
       + (team?.asked().length ? '' : n ? `<div class="card row">${dot(all.indexOf(fix) + (all[0] === null ? 0 : 1) || '!', 'w')}<div><b>${esc(roomName(fix))}</b><p class="small">${plural(n, 'number')} to recheck</p></div>${btn('list', 'Go', 'plain', `data-room="${esc(fix || '')}"`)}</div>`
@@ -484,7 +484,7 @@ function wayText(from, to) {
   const way = w.path(state, from, to);
   if (!way) return 'Not joined by a door on the drawing.';
   const mid = stops(from, way).slice(0, -1);
-  return mid.length ? `Through ${mid.map(roomName).join(', then ')}. Start on your left.` : 'Through this door. Start on your left.';
+  return mid.length ? `Through ${mid.map(x => roomName(x)).join(', then ')}. Start on your left.` : 'Through this door. Start on your left.';
 }
 // Walking into a room nobody has measured yet: remember which door you came through.
 function arrive(room) {
