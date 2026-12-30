@@ -229,7 +229,7 @@ export function floorMap(state, rooms, W, H, from, way) {
 const ICON = {
   wall: 'M5 6v32M51 6v32M12 22h32M18 15l-7 7 7 7M38 15l7 7-7 7', diag: 'M8 5h40v34H8zM14 34L42 10M15 25v9h9M33 10h9v9', door: 'M3 12h13v14H3zM40 12h13v14H40zM18 36h20M23 31l-5 5 5 5M33 31l5 5-5 5',
   thick: 'M6 14h12v18H6zM38 14h12v18H38zM28 10v26M23 15l5-5 5 5M23 31l5 5 5-5', toDoor: 'M5 6v32M12 22h20M17 16l-6 6 6 6M27 16l6 6-6 6M39 14h12v16H39', fromDoor: 'M51 6v32M44 22H24M39 16l6 6-6 6M29 16l-6 6 6 6M17 14H5v16h12',
-  curve: 'M5 12q23 -16 46 0M5 34h46M28 9v20M23 24l5 5 5-5', walk: 'M28 38V8M16 20L28 7l12 13', ok: 'M12 23l11 11L45 11', lock: 'M14 20h28v18H14zM20 20v-5a8 8 0 0 1 16 0v5', people: 'M12 38v-3a10 10 0 0 1 20 0v3M22 19a6 6 0 1 0 0-12 6 6 0 0 0 0 12M36 25a9 9 0 0 1 9 9v4M34 8a6 6 0 0 1 0 11', warn: 'M28 8v18M28 35v1',
+  curve: 'M5 12q23 -16 46 0M5 34h46M28 9v20M23 24l5 5 5-5', walk: 'M28 38V8M16 20L28 7l12 13', ok: 'M12 23l11 11L45 11', lock: 'M14 20h28v18H14zM20 20v-5a8 8 0 0 1 16 0v5', laptop: 'M14 11h28v19H14zM8 36h40', people: 'M12 38v-3a10 10 0 0 1 20 0v3M22 19a6 6 0 1 0 0-12 6 6 0 0 0 0 12M36 25a9 9 0 0 1 9 9v4M34 8a6 6 0 0 1 0 11', warn: 'M28 8v18M28 35v1',
 };
 export const icon = n => `<svg width="56" height="44" viewBox="0 0 56 44" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 export const iconFor = (state, room, id) => {

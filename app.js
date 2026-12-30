@@ -1,9 +1,10 @@
 // Screens for the on-site checklist. The rules live in core.js, the walking route in walk.js, the pictures in draw.js,
-// and sharing with other phones in team.js.
+// sharing with other phones in team.js, and the line to the laptop in desk.js.
 import * as c from './core.js';
 import * as w from './walk.js';
 import * as d from './draw.js';
 import * as t from './team.js';
+import { Desk, AWAKE } from './desk.js';
 import { HOST, connect } from './online.js';
 
 const $ = id => document.getElementById(id);
@@ -47,8 +48,8 @@ function startTeam(floor, saved) {
     connect, state: floor, saved, me: { id: phoneId(), name: user()?.name || 'Someone' },
     hold: () => (undo && undo.uid === mine.state?.uid && Date.now() < undo.until ? [undo.res, undo.added] : []),
     on: {
-      change() { if (team !== mine) return; if (state && mine.state?.uid === state.uid) state = mine.state; refresh(); },
-      save: () => { if (team === mine && mine.state && !mine.closed) { put(FLOOR + mine.state.uid, mine.state); put(TEAM + mine.state.uid, saved); } },
+      change() { if (team !== mine) return; if (state && mine.state?.uid === state.uid) state = mine.state; if (saved.solo) company(mine); refresh(); },
+      save: () => { if (team === mine && mine.state && !mine.closed) { put(FLOOR + mine.state.uid, mine.state); put(TEAM + mine.state.uid, saved); desk?.kick(); } },
       floor(msg) {
         const have = read(FLOOR + msg.floor), s = c.openOnPhone(have, msg).state;
         put(FLOOR + s.uid, s); put(TEAM + s.uid, saved);
@@ -75,10 +76,68 @@ function openTeam() {
   }
   if (saved) team = startTeam(state, saved);
 }
+// A floor can be on the server just for the laptop, with nobody else on it (solo). Then there are no rooms to claim. The moment someone else
+// turns up, it's an ordinary shared floor, and the room being measured right now is claimed so nobody has to stop.
+const crew = () => (team && !team.saved.solo ? team : null);
+function company(mine) {
+  if (mine.joining || !Object.keys(mine.saved.people).some(k => k !== mine.me.id)) return;
+  mine.joining = true;
+  const end = () => { mine.saved.solo = false; mine.on.save(); if (team === mine) { flash = 'Someone else is on this floor now, so claim a room before you measure in it.'; refresh(); } };
+  if (state === mine.state && ['shot', 'rate', 'add'].includes(ui.screen)) mine.claim(ui.room || null).then(end); else end();
+}
+
+// ---- the laptop: one link for the whole phone. Tapping "Done, send to laptop" leaves word there, and the helper does the rest ----
+let desk = null;
+const DESK = KEY + 'desk';
+function startDesk(saved) {
+  const mine = new Desk({
+    connect, saved, me: { id: phoneId(), name: user()?.name || 'Someone' },
+    on: {
+      change() { if (desk === mine && ['home', 'link', 'laptop'].includes(ui.screen)) refresh(); },
+      save() { if (desk === mine && saved.ok) put(DESK, saved); },
+      linked() { if (desk !== mine) return; flash = 'Linked to your laptop.'; if (ui.screen === 'link') { ui.typed = ''; if (ui.back === 'laptop' && state) go('laptop'); else render(); } },
+      wrong() { if (desk !== mine) return; desk = null; if (ui.screen === 'link') fail("That code is for a floor, not your laptop. Use Join with a code for it."); },
+      has: id => !!read(FLOOR + id),
+      floor(v, plan) {
+        const at = team?.state?.uid === v.floor;
+        if (plan && !read(FLOOR + v.floor)) {
+          const s = c.openOnPhone(null, plan).state;
+          s.received = plan.received || [];
+          put(FLOOR + v.floor, s);
+          if (!read(FLOOR + v.floor)) return false;  // the phone is full: don't pretend it's here
+          if (ui.screen === 'home') flash = `${s.name} is here from your laptop.`;
+        }
+        if (!at && !read(TEAM + v.floor)) { put(TEAM + v.floor, { code: v.code, solo: true }); if (state?.uid === v.floor) openTeam(); }
+        return true;
+      },
+      got(v) {
+        const open = state?.uid === v.floor, s = open ? state : read(FLOOR + v.floor);
+        if (!s) return;
+        const ids = new Set(v.ids || []), more = ['readings', 'results', 'temp_shots', 'flags'].flatMap(k => Object.keys(s[k])).filter(i => ids.has(i.slice(0, 10)) && !s.received.includes(i));
+        if (more.length) { s.received = [...s.received, ...more].sort(); put(FLOOR + s.uid, s); }
+      },
+      ready(id) {
+        const live = team?.state?.uid === id, s = live ? team.state : read(FLOOR + id), v = live ? team.saved : read(TEAM + id);
+        if (!s || v?.plan == null) return null;
+        const all = ['readings', 'results', 'temp_shots'].flatMap(k => Object.keys(s[k])), sent = new Set(live ? team.sent : v.sent || []);
+        return all.every(i => sent.has(i)) && !(live && team.waiting().length) ? all.length : null;
+      },
+    },
+  });
+  return mine;
+}
+const linked = () => !!desk?.saved.ok;
+function sendDone() {
+  undo = null;
+  if (!team) { const saved = { code: t.newCode(), solo: true }; put(TEAM + state.uid, saved); team = startTeam(state, saved); }
+  desk.ask(state.uid, state.name, team.saved.code, user()?.name || 'Someone'); team.kick(0); go('laptop');
+}
+const awake = () => { const a = desk.ago(); return a == null ? 'Not heard from yet' : a < AWAKE ? 'On now' : `Last on ${ago(a)}`; };
+
 // Who else has this room, or null.
 const blocked = room => { const l = team?.lockOf(room); return l && !team.has_room(room) ? l : null; };
 // Not shared, or claimed by this phone. Anyone can look at a room, but only its owner measures in it.
-const mine = room => !team || team.has_room(room);
+const mine = room => !crew() || team.has_room(room);
 let claiming;  // the room being claimed right now
 async function claim(room, then) {
   if (mine(room)) { team?.stay(room); return then(); }
@@ -97,7 +156,7 @@ const claimBtn = (room, text) => (mine(room) ? btn('start', text, 'main big') : 
   : full() ? (doneRooms().length ? btn('sync', 'Sync to free up a claim', 'main big') : btn('claims', `You have ${t.MOST} rooms. Let go of one.`, 'wide big')) : team.up || team.kept(room) ? btn('start', `Claim and ${text === 'Next shot' ? 'keep going' : 'start'}`, 'main big') : btn('no', 'Needs a signal to claim', 'big off', 'disabled'));
 const FULL = `You have ${t.MOST} rooms, which is the most. Sync, or let go of one first.`;
 const full = () => team.rooms().length >= t.MOST;
-const doneRooms = () => (team ? team.rooms().filter(r => team.done(r)) : []);
+const doneRooms = () => (crew() ? team.rooms().filter(r => team.done(r)) : []);
 const and = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
 const clockTime = at => { const x = new Date(at - (team?.saved.skew || 0)), day = x.toDateString() === new Date().toDateString() ? '' : x.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', '; return day + x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
 // News that can't wait for the map: someone asks for a room, or a room you asked for opened up. While measuring it's only a button in the corner.
@@ -188,7 +247,7 @@ const screens = {
       ${fs.length ? `<h2>Your floors</h2><ul class="list">${fs.map(f => `<li><button type="button" data-act="floor" data-id="${esc(f.uid)}"><span>${esc(f.name)}</span><b>${Object.keys(f.results).length ? plural(Object.keys(f.results).length, 'reading') : ''}</b>
         ${c.notSentBack(f).length ? `<span class="sub warn">${plural(c.notSentBack(f).length, 'reading')} not confirmed by the laptop</span>` : ''}</button></li>`).join('')}</ul>` : '<h2>No floors yet</h2><p>Load the file your laptop made, or try the sample.</p>'}
       <label class="btn main wide">Load a floor file<input type="file" id="file" accept=".json,application/json"></label>
-      ${HOST ? btn('join', 'Join with a code', 'wide') : ''}
+      ${HOST ? btn('join', 'Join with a code', 'wide') + (linked() ? Object.entries(desk.saved.offer).filter(([id]) => !read(FLOOR + id)).map(([id, x]) => btn('fetch', x.want ? `Getting ${esc(x.name)}...` : `Get ${esc(x.name)} from the server`, 'wide', `data-id="${esc(id)}"`)).join('') : '') + btn('link', linked() ? `Laptop: ${awake().toLowerCase()}` : 'Link to your laptop', 'wide') : ''}
       ${btn('sample', 'Try the sample floor', 'wide')}</main>`;
   },
 
@@ -211,9 +270,38 @@ const screens = {
         <p class="small gap">${looking && !none ? (team.up ? 'Getting the floor...' : 'Waiting for a signal...') : 'Ask the person who shared the floor to send it. Then paste it here.'}</p><div class="grow"></div>${btn('joingo', 'Join', 'main big')}`);
   },
 
+  // Link this phone to the laptop, once. Works with no floor open, since new floors come from there.
+  link() {
+    const back = ui.back === 'laptop' && state ? 'laptop' : ui.back === 'settings' && state ? 'settings' : 'home';
+    if (linked()) return page('Your laptop', back, '', '', note() + banner(desk.up ? 'ok' : 'warn', desk.up ? 'Linked' : 'No signal', desk.up ? `Laptop: ${awake().toLowerCase()}.` : 'Still linked. It catches up later.', desk.up ? 'g' : 'y')
+      + `<div class="card"><p>New floors from the laptop show up on this phone by themselves. Finished floors go back when you tap Done.</p></div>
+        <div class="card"><b>Link code</b>${ui.code ? `<p><b class="code">${esc(desk.saved.code)}</b></p>` : ''}<p class="small">For another phone, or a new laptop. It opens every floor you put online, so treat it like a password.</p>${btn('showcode', ui.code ? 'Hide it' : 'Show it', 'plain')}</div><div class="grow"></div>`
+      + btn(back, 'Done', 'main big') + links(link('unlink', 'Unlink this phone')));
+    const looking = desk && !desk.closed, none = looking && desk.up && Date.now() - ui.asked > 6000;
+    return page('Your laptop', back, '', '', banner('laptop', 'Link your laptop', 'Once for this phone.')
+      + `<div class="field"><label for="deskcode">Link code</label><input type="text" id="deskcode" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" value="${esc(ui.typed || '')}"><p id="err" role="alert">${esc(ui.err || (none ? 'No laptop has that code. Check it, and that As-Built Helper says Running.' : ''))}</p></div>
+        <p class="small gap">${looking && !none ? (desk.up ? 'Looking for your laptop...' : 'Waiting for a signal...') : 'On the laptop, double-click As-Built Helper. The code is under Phones. To read it off the screen, press and hold the box and pick Scan Text.'}</p><div class="grow"></div>${btn('linkgo', 'Link', 'main big')}`);
+  },
+
+  // This floor and the laptop: send it, and see that it got there.
+  laptop() {
+    const file = link('send', 'Send a file instead'), a = desk?.saved.asks[state.uid], n = Object.keys(state.results).length, left = c.notSentBack(state).length;
+    if (!linked()) return page(state.name, 'floor', '', '', note() + banner('laptop', 'Send to laptop', 'By itself, with no files to move.')
+      + `<div class="card"><h3>How it works</h3><p>Link this phone to your laptop once. After that, one tap sends a floor.</p><p>The laptop can be off. It gets the numbers when it wakes up.</p><p class="small">The floor is scrambled before it leaves this phone. Only your laptop and people with the floor's code can read it.</p></div><div class="grow"></div>` + btn('link', 'Link your laptop', 'main big') + btn('send', 'Send a file instead', 'wide low'));
+    const row = (face, big, small) => `<li><span class="line"><span class="face">${esc(face)}</span><span>${esc(big)}<small>${esc(small)}</small></span></span></li>`;
+    const others = crew() ? team.others().filter(p => p.rooms.length).map(p => row(initialOf(p.name), `${p.name} still has ${and(p.rooms.map(r => roomName(r)))}`, 'Numbers they have not shared yet come with your next send.')).join('') : '';
+    if (!a || (a.got && left)) return page(state.name, 'floor', '', '', note() + banner('laptop', 'Send to laptop', a ? `${plural(left, 'number')} since the last time.` : `${plural(n, 'number')} measured.`)
+      + `<ul class="who grow">${row(desk.up ? 'L' : '!', 'Laptop', desk.up ? `${awake()}. ${desk.ago() < AWAKE ? 'It gets this right away.' : 'It gets this when it wakes up.'}` : 'No signal here. This goes when there is one.')}${others}</ul>${team ? '' : '<p class="small gap">This puts the floor on the server, scrambled. To keep it off the internet, send a file instead.</p>'}` + btn('donego', 'Done, send to laptop', 'main big') + links(file));
+    const waiting = a.sent ? 0 : team?.unsent(), soon = !a.slow && desk.ago() != null && desk.ago() < AWAKE;
+    return page(state.name, 'floor', '', '', note() + (a.got ? banner('ok', 'On your laptop', `Saved ${clockTime(a.got.at)}.`, 'g') : a.sent ? banner('laptop', 'On the server', soon ? 'Your laptop is getting it.' : 'Waiting for your laptop.') : banner('warn', desk.up ? 'Sending...' : 'No signal', desk.up ? 'Keep the app open.' : 'Not sent yet. Nothing is lost.', 'y'))
+      + `<ul class="who grow">${a.got ? row(a.got.total, a.got.total === 1 ? 'Number saved' : 'Numbers saved', `${a.got.added} new this time. Run abReceive in Rhino.`)
+        : a.sent ? row('L', soon ? 'Laptop: on now' : `Laptop: last on ${ago(desk.ago() ?? 0)}`, soon ? 'This takes a few seconds.' : 'It gets this when it wakes up. You can close the app.') : row(waiting || n, 'Saved on this phone', 'It goes by itself once the app is open with a signal.')}${others}</ul>`
+      + (a.got || a.sent ? '' : btn('deskretry', 'Try again', 'wide low')) + btn('floor', 'See the floor', 'main big') + links(file));
+  },
+
   // Who else is on this floor, and the code to let someone in.
   share() {
-    if (!team) return page(state.name, 'floor', '', '', banner('people', 'Measure together', 'Each person takes a different room.')
+    if (!crew()) return page(state.name, 'floor', '', '', banner('people', 'Measure together', 'Each person takes a different room.')
       + `<div class="card"><h3>How it works</h3><p>You get a code to send. Anyone with it gets this floor and shares what they measure.</p><p>Claim a room and it's locked for everyone else. That needs a signal. After that you can lose it and keep measuring.</p><p>Numbers go out by themselves. Tap Sync when you're done with a room.</p>
         <p class="small">The floor is scrambled before it leaves this phone. Only people with the code can read it.</p></div><div class="grow"></div>${btn('sharego', 'Share this floor', 'main big')}`);
     const list = team.others(), n = team.unsent();
@@ -256,8 +344,8 @@ const screens = {
     return page(state.name, 'home', left ? `${left} left` : 'Done', bar, note() + askCard() + ban + area('floor') + teamCard()
       + (team?.asked().length ? '' : n ? `<div class="card row">${dot(all.indexOf(fix) + (all[0] === null ? 0 : 1) || '!', 'w')}<div><b>${esc(roomName(fix))}</b><p class="small">${plural(n, 'number')} to recheck</p></div>${btn('list', 'Go', 'plain', `data-room="${esc(fix || '')}"`)}</div>`
         : all[0] === null && to !== null && !blocked(null) && c.shotsToAsk(state, null, results).length ? `<div class="card row"><div><b>Outside</b><p class="small">${plural(c.shotsToAsk(state, null, results).length, 'shot')} left</p></div>${btn('room', 'Go', 'plain', 'data-id=""')}</div>` : '')
-      + (taken ? btn('share', "See who's where", 'main big') : to === undefined ? btn('send', 'Send to laptop', 'main big') : btn('room', started ? 'Keep going' : to ? `Go to ${esc(roomName(to))}` : 'Go outside', 'main big', `data-id="${esc(to || '')}"`))
-      + links(link('list', 'Room list'), HOST ? link('share', team ? `People (${team.others().length + 1})` : 'Share') : '', to === undefined && !taken ? '' : link('send', unsent && !team ? `Send to laptop (${unsent})` : 'Send to laptop'), link('settings', 'Settings')));
+      + (taken ? btn('share', "See who's where", 'main big') : to === undefined ? btn('done', 'Done, send to laptop', 'main big') : btn('room', started ? 'Keep going' : to ? `Go to ${esc(roomName(to))}` : 'Go outside', 'main big', `data-id="${esc(to || '')}"`))
+      + links(link('list', 'Room list'), HOST ? link('share', crew() ? `People (${team.others().length + 1})` : 'Share') : '', to === undefined && !taken ? '' : link('laptop', unsent && !crew() ? `Send to laptop (${unsent})` : 'Send to laptop'), link('settings', 'Settings')));
   },
 
   // One room: where to start, how far along you are, or that it's done.
@@ -265,14 +353,14 @@ const screens = {
     const r = ui.room || null, results = c.currentResults(state), all = shown(r, results), left = asks(r, results), did = all.length - left.length;
     const lock = blocked(r);
     if (lock) return lockedRoom(r, lock, results, all, left);
-    const drop = team && mine(r) && left.length ? link('letgo', 'Let go') : '', more = link('list', 'All shots', 'data-room=""') + drop, sync = team && mine(r), name = roomName(r), bar = steps(all, results, left[0]);
+    const drop = crew() && mine(r) && left.length ? link('letgo', 'Let go') : '', more = link('list', 'All shots', 'data-room=""') + drop, sync = crew() && mine(r), name = roomName(r), bar = steps(all, results, left[0]);
     if (!left.length) {
       const bad = r ? c.troubles(state, r, results) : [], low = recheck(r, results).length, n = next(r), skips = all.filter(m => results[m].value_in == null).length;
       const add = bad.length ? (bad[0].kind === 'leaning' ? `Corners look ${c.fmt(bad[0].gap)} out of square.` : `Walls are ${c.fmt(bad[0].gap)} apart.`) : skips ? `${plural(all.length - skips, 'shot')} measured, ${skips} skipped.` : r ? `All ${all.length} measured. Walls add up.` : `${plural(all.length, 'shot')} measured.`;
       return page(name, 'floor', '', bar, note() + (bad.length ? banner('warn', 'Check the walls', add, 'y') : banner('ok', `${name} done`, add, 'g')) + area('done', saved(), 'over')
         + (bad.length || low ? `<div class="card row">${dot('!', 'w')}<div><b>${bad.length ? (bad[0].kind === 'leaning' ? 'Could be real in an old house' : "Walls don't add up") : plural(low, 'number') + ' to recheck'}</b><p class="small">${bad.length ? why(bad[0]) : Object.keys(c.clashes(state)).some(m => all.includes(m)) ? 'Two people got different numbers.' : 'Rated low, or far from the drawing.'}</p></div>${btn('list', 'Fix', 'plain', `data-room="${esc(r || '')}"`)}</div>` : '')
         + (n !== undefined ? `<div class="card row">${dot(n ? w.floorOrder(state).indexOf(n) + 1 : '', '')}<div><b>Next: ${esc(roomName(n))}, ${plural(c.shotsToAsk(state, n, results).length, 'shot')}</b><p class="small">${team?.has_room(n) ? 'Yours already. ' : ''}${esc(wayText(r, n))}</p></div></div>${sync ? btn('syncnext', `Sync and go ${n ? `to ${esc(roomName(n))}` : 'outside'}`, 'main big') + btn('nextroom', `Go ${n ? `to ${esc(roomName(n))}` : 'outside'}, sync later`, 'wide low') : btn('nextroom', `Go to ${esc(n ? roomName(n) : 'the outside')}`, 'main big')}` : sync ? btn('sync', 'Sync', 'main big') + btn('floor', 'See the floor', 'wide low') : btn('floor', 'See the floor', 'main big'))
-        + (team ? '' : btn('send', 'Back up to laptop', 'wide low')) + links(more, team ? link('send', 'Back up to laptop') : ''));
+        + (crew() ? '' : btn('laptop', 'Send to laptop', 'wide low')) + links(more, crew() ? link('laptop', 'Send to laptop') : ''));
     }
     if (begun(r, results) || (did && !r)) return page(name, 'floor', `${left.length} left`, bar, note() + banner('walk', 'Keep going', `${did} done, ${left.length} to go.`) + area('going', saved(), 'over') + claimBtn(r, 'Next shot') + links(more));
     if (!r) return page(name, 'floor', `${left.length} left`, bar, note() + banner('walk', 'Outside first', 'It saves shots inside.') + area('going')
@@ -322,9 +410,9 @@ const screens = {
       return head(roomName(r), 'room') + `<main>${note()}${saved()}${bad.map(b => `<div class="alert"><h3>${b.kind === 'leaning' ? 'The corners are not square' : "Walls don't add up"}</h3><p>${why(b)}</p></div>`).join('')}
         <p class="small">${blocked(r) ? `In use by ${esc(blocked(r).name)}. You can look, but not measure.` : mine(r) ? 'Tap one to measure or fix it.' : 'Claim this room to measure or fix one.'}</p><ul class="list">${all.map(m => shotRow(m, results, r, !!blocked(r))).join('')}</ul>${mine(r) ? btn('add', 'Add a shot', 'wide') : ''}</main>`;
     }
-    return head('Room list', 'floor') + `<main>${note()}${saved()}${team ? `<div class="card"><b>${team.rooms().length} of ${t.MOST} rooms claimed</b><p class="small">${team.up ? full() ? "That's the most. Sync or let go of one to claim another." : 'Losing signal soon? Claim the next few rooms before you go.' : 'No signal, so no new rooms. The ones you have stay yours.'}</p></div>` : ''}${places().map(p => {
+    return head('Room list', 'floor') + `<main>${note()}${saved()}${crew() ? `<div class="card"><b>${team.rooms().length} of ${t.MOST} rooms claimed</b><p class="small">${team.up ? full() ? "That's the most. Sync or let go of one to claim another." : 'Losing signal soon? Claim the next few rooms before you go.' : 'No signal, so no new rooms. The ones you have stay yours.'}</p></div>` : ''}${places().map(p => {
       const n = c.shotCount(state, p, results), did = shown(p, results).filter(m => m in results);
-      return `<ul class="list"><li class="${team ? 'pair' : ''}"><button type="button" class="room" data-act="room" data-id="${esc(p || '')}"><span>${esc(roomName(p))}${blocked(p) ? ` <span class="small">In use by ${esc(blocked(p).name)}</span>` : ''}</span><b class="${n[0] ? '' : 'good'}">${n[0] ? (did.length ? `${n[0]} left` : plural(n[0], 'shot')) : 'Done'}</b>${n[0] && n[1] ? `<span class="sub">up to ${n[1]} more if something looks off</span>` : ''}</button>${team ? rowBtn(p, n[0]) : ''}</li>${did.map(m => shotRow(m, results, p, !!blocked(p))).join('')}</ul>`;
+      return `<ul class="list"><li class="${crew() ? 'pair' : ''}"><button type="button" class="room" data-act="room" data-id="${esc(p || '')}"><span>${esc(roomName(p))}${blocked(p) ? ` <span class="small">In use by ${esc(blocked(p).name)}</span>` : ''}</span><b class="${n[0] ? '' : 'good'}">${n[0] ? (did.length ? `${n[0]} left` : plural(n[0], 'shot')) : 'Done'}</b>${n[0] && n[1] ? `<span class="sub">up to ${n[1]} more if something looks off</span>` : ''}</button>${crew() ? rowBtn(p, n[0]) : ''}</li>${did.map(m => shotRow(m, results, p, !!blocked(p))).join('')}</ul>`;
     }).join('')}</main>`;
   },
 
@@ -335,6 +423,7 @@ const screens = {
     return head('Settings', 'floor') + `<main>${note()}
       <div class="card row">${initial(user()?.name || '?')}<div><b>${esc(user()?.name || 'No name yet')}</b><p class="small">Measuring on this phone. To change it, go back to Your floors.</p></div></div>
       <div class="card row"><div><b>Sound</b><p class="small">One sound for saved, another for a number that looks off. Your phone's silent switch can mute it.</p></div>${btn('sound', soundOn() ? 'On' : 'Off', soundOn() ? 'main' : '')}</div>
+      ${HOST ? `<div class="card row"><div><b>Laptop</b><p class="small">${linked() ? esc(`Linked. ${awake()}.`) : 'Not linked. Link it and floors go back and forth by themselves.'}</p></div>${btn('link', linked() ? 'Show' : 'Link')}</div>` : ''}
       <div class="card"><label for="set-match_in">Two readings match if they're within</label><select id="set-match_in">${opt('match_in', with_('match_in', [0.125, 0.25, 0.375, 0.5, 0.75, 1]))}</select>
       <p class="small">${gaps.length ? `So far you've measured ${plural(gaps.length, 'thing')} more than once. The repeats were typically ${c.fmt(gaps[Math.floor(gaps.length / 2)])} apart.` : 'Loosen this if old plaster keeps giving slightly different numbers.'}</p></div>
       <div class="card"><label for="set-miss_in">Ask me to measure again when I'm off by more than</label><select id="set-miss_in">${opt('miss_in', with_('miss_in', [0.5, 1, 2, 3, 6]))}</select></div>
@@ -389,7 +478,7 @@ function askCard() {
 // Everything measured so far is final once you sync, so there's nothing left to undo.
 function sync(also) { undo = null; team.finish(also); }
 function teamCard() {
-  if (!team) return '';
+  if (!crew()) return '';
   const own = team.rooms(), fin = doneRooms(), n = team.unsent(), at = team.saved.report?.at, name = l => and(l.map(r => roomName(r)));
   const big = !team.up ? 'No signal' : team.saved.leaving ? 'Syncing...' : at ? `Synced ${clockTime(at)}` : 'Not synced yet';
   const small = !team.up ? `${n ? `${plural(n, 'number')} waiting. ` : ''}${own.length ? `${name(own)} ${own.length > 1 ? 'stay' : 'stays'} yours.` : n ? '' : 'Nothing to send.'}`
@@ -606,7 +695,10 @@ const actions = {
     render();
   },
   share() { go('share'); },
-  sharego() { const saved = { code: t.newCode() }; put(TEAM + state.uid, saved); team = startTeam(state, saved); render(); },
+  sharego() {
+    if (team) { team.saved.solo = false; put(TEAM + state.uid, team.saved); return render(); }  // already on the server for the laptop
+    const saved = { code: t.newCode() }; put(TEAM + state.uid, saved); team = startTeam(state, saved); render();
+  },
   async sendcode() {
     const code = team.saved.code;
     try {
@@ -689,6 +781,24 @@ const actions = {
   async sample() {
     try { load(await (await fetch('sample.json')).json()); } catch (e) { ask('The sample would not load', e.message); }
   },
+  // ---- the laptop ----
+  laptop() { if (HOST) go('laptop'); else actions.send(); },
+  done() { if (!HOST) actions.send(); else if (linked() && team) sendDone(); else go('laptop'); },
+  donego() { sendDone(); },
+  deskretry() { desk.retry(); team?.link?.retry?.(); team?.kick(0); render(); },
+  link() { go('link', { back: ui.screen, typed: '', err: '', code: false }); },
+  showcode() { ui.code = !ui.code; render(); },
+  linkgo() {
+    const typed = $('deskcode').value, code = t.cleanCode(typed);
+    ui.typed = typed;
+    if (!code) return fail("That code isn't right. It has 25 letters and numbers.");
+    document.activeElement?.blur();
+    desk?.close(); desk = startDesk({ code }); ui.err = ''; ui.asked = Date.now();
+    setTimeout(() => { if (ui.screen === 'link' && !linked()) refresh(); }, 6100);
+    render();
+  },
+  unlink() { ask('Unlink this phone?', 'Finished floors stop going to the laptop by themselves. Everything on this phone and on the laptop stays.', 'Unlink', () => { desk.close(); desk = null; localStorage.removeItem(DESK); go('home'); }); },
+  fetch(x) { desk.want(x.id); render(); },
   async send() {
     const name = c.fileName(state), file = new File([JSON.stringify(c.toLaptop(state))], name, { type: 'application/json' });
     let sent = false;
@@ -715,7 +825,7 @@ const actions = {
   yes() { const f = dialog.yes; dialog = null; f ? f() : render(); },
 };
 function ask(title, body, label, yes, other, no) { dialog = { title, body, label, yes, other, no }; render(); }
-function renamed() { if (team) { team.me.name = user().name; team.beat = 0; team.kick(0); } }
+function renamed() { if (desk) { desk.me.name = user().name; desk.met = false; desk.kick(0); } if (team) { team.me.name = user().name; team.beat = 0; team.kick(0); } }
 function load(msg) {
   c.check(msg);
   const have = team?.state?.uid === msg.floor ? team.state : read(FLOOR + msg.floor), { state: s, older } = c.openOnPhone(have, msg);
@@ -727,9 +837,9 @@ function load(msg) {
 
 // ---- wiring ----
 function render() {
-  if (!['home', 'user', 'join'].includes(ui.screen) && !state) ui = { screen: 'home' };
-  if (['home', 'share'].includes(ui.screen) && !user()) ui = { screen: 'user' };
-  if (ui.screen === 'join' && !HOST) ui = { screen: 'home' };
+  if (!['home', 'user', 'join', 'link'].includes(ui.screen) && !state) ui = { screen: 'home' };
+  if (['home', 'share', 'link', 'laptop'].includes(ui.screen) && !user()) ui = { screen: 'user' };
+  if (['join', 'link', 'laptop'].includes(ui.screen) && !HOST) ui = { screen: 'home' };
   if (state) state.drafts ||= {};
   if (ui.room && !state?.rooms[ui.room]) ui.room = null;
   if (['shot', 'rate'].includes(ui.screen) && !shown(ui.room || null).includes(ui.shot)) ui = { screen: 'floor', uid: state.uid };
@@ -770,7 +880,7 @@ document.addEventListener('change', async e => {
   }
 });
 document.addEventListener('keydown', e => {  // a real keyboard works too
-  if (e.key === 'Enter' && ['who', 'code'].includes(e.target.id)) { e.preventDefault(); return e.target.id === 'who' ? actions.saveuser() : actions.joingo(); }
+  if (e.key === 'Enter' && ['who', 'code', 'deskcode'].includes(e.target.id)) { e.preventDefault(); return { who: actions.saveuser, code: actions.joingo, deskcode: actions.linkgo }[e.target.id](); }
   if (ui.screen !== 'shot' || dialog || e.metaKey || e.ctrlKey || e.altKey) return;
   const feet = draft(ui.shot).step === 'ft';
   if (feet && /^[0-9]$/.test(e.key)) actions.key({ k: e.key }); else if (feet && e.key === 'Enter' && document.activeElement === document.body) actions.feet(); else if (e.key === 'Backspace') actions.del(); else return;
@@ -780,9 +890,10 @@ document.addEventListener('keydown', e => {  // a real keyboard works too
 // Pick up exactly where the app was closed.
 const old = read(KEY + 'ui');
 if (old && old.uid) { state = read(FLOOR + old.uid); if (state) ui = old; }
+if (HOST && read(DESK)?.code) desk = startDesk(read(DESK));
 openTeam();
 render();
-setInterval(() => { if (team && ['floor', 'room', 'share', 'sync'].includes(ui.screen) && !dialog && !undoing()) refresh(); }, 60000);  // keeps "seen 3 min ago" true
+setInterval(() => { if ((team || desk) && ['floor', 'room', 'share', 'sync', 'home', 'link', 'laptop'].includes(ui.screen) && !dialog && !undoing()) refresh(); }, 60000);  // keeps "seen 3 min ago" true
 navigator.storage?.persist?.().catch(() => {});
 
 async function setUpOffline() {
